@@ -21,8 +21,17 @@ import { useAuth } from '@/store/auth';
 import { useFleet } from '@/store/fleet';
 import { useThemePreference, type ThemePreference } from '@/store/theme';
 
-/** ТИМЧАСОВО (розробка): швидке перемикання між двома тестовими акаунтами. Видалити разом із блоком у розмітці нижче */
-const TEST_ACCOUNTS = { 'test1@gmail.com': 'test2@gmail.com', 'test2@gmail.com': 'test1@gmail.com' } as const;
+/**
+ * ТИМЧАСОВО (розробка): акаунти для перемикання в один дотик. Пошти й паролі лише в .env.development.local, якого немає в git;
+ * у збірці для людей (не __DEV__) список порожній. Видалити разом із блоком «Для розробки» нижче.
+ */
+const DEV_ACCOUNTS = (__DEV__ ? (process.env.EXPO_PUBLIC_DEV_ACCOUNTS ?? '') : '')
+  .split(',')
+  .filter(Boolean)
+  .map((pair) => {
+    const [email = '', password = ''] = pair.split(':');
+    return { email, password };
+  });
 
 const THEMES: { label: string; value: ThemePreference }[] = [
   { label: 'Як у телефоні', value: 'system' },
@@ -35,11 +44,11 @@ export default function SettingsScreen() {
   const { role, email, firstName, lastName, phone, photoUri, cars, clearAll, setTheme, deleteAccount } = useFleet();
   const { signOut, login } = useAuth();
   const [switching, setSwitching] = useState(false);
-  const switchTarget = __DEV__ ? TEST_ACCOUNTS[email as keyof typeof TEST_ACCOUNTS] : undefined;
+  const other = DEV_ACCOUNTS.some((a) => a.email === email) ? DEV_ACCOUNTS.find((a) => a.email !== email) : undefined;
   async function switchAccount() {
-    if (!switchTarget) return;
+    if (!other || switching) return;
     setSwitching(true);
-    const error = await login(switchTarget, '12345678');
+    const error = await login(other.email, other.password);
     setSwitching(false);
     if (error) Alert.alert('Не вдалося перемкнути акаунт', error);
   }
@@ -134,7 +143,11 @@ export default function SettingsScreen() {
         />
       </SettingsGroup>
 
-      {switchTarget ? <Button title={`Перемкнутись на ${switchTarget}`} icon="swap-horizontal-outline" loading={switching} onPress={() => void switchAccount()} /> : null}
+      {other ? (
+        <SettingsGroup title="Для розробки">
+          <SettingsRow icon="swap-horizontal-outline" title={switching ? 'Перемикаємо…' : 'Перемкнути акаунт'} subtitle={other.email} onPress={() => void switchAccount()} />
+        </SettingsGroup>
+      ) : null}
 
       <Button title="Вийти з акаунту" icon="log-out-outline" variant="secondary" onPress={() => confirm('Вийти з акаунту?', 'Ваші дані залишаться на сервері. Щоб повернутись, увійдіть із тим самим email і паролем.', 'Вийти', () => void signOut())} />
 

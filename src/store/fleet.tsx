@@ -3,7 +3,6 @@ import { Alert } from 'react-native';
 
 import { api, ApiError } from '@/lib/api';
 import type { Profile } from '@/lib/profile';
-import { cancelNotifications, scheduleReminder } from '@/lib/notifications';
 import { type Car, type Reminder, type Role, type Transaction } from '@/types';
 
 import { useAuth } from './auth';
@@ -195,14 +194,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     (id: string) =>
       run(async () => {
         await api('DELETE', `/cars/${id}`);
-        patchData((d) => {
-          d.reminders.filter((r) => r.carId === id).forEach((r) => void cancelNotifications(r.notificationIds));
-          return {
-            ...d,
-            cars: d.cars.filter((c) => c.id !== id),
-            reminders: d.reminders.filter((r) => r.carId !== id),
-          };
-        });
+        patchData((d) => ({ ...d, cars: d.cars.filter((c) => c.id !== id), reminders: d.reminders.filter((r) => r.carId !== id) }));
       }),
     [run, patchData],
   );
@@ -237,15 +229,11 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const addReminder = useCallback(
     (input: Pick<Reminder, 'carId' | 'kind' | 'date' | 'note'>) =>
       run(async () => {
-        let created = await api<Reminder>('POST', '/reminders', input);
-        // Локальні сповіщення планує сам пристрій; їхні id зберігаємо, щоб скасувати при виконанні/видаленні
-        const notificationIds = await scheduleReminder(created, data.cars.find((c) => c.id === input.carId)).catch(() => []);
-        if (notificationIds.length) {
-          created = await api<Reminder>('PATCH', `/reminders/${created.id}`, { notificationIds });
-        }
+        // Сповіщення на телефоні планує звіряння за даними (hooks/use-notification-sync)
+        const created = await api<Reminder>('POST', '/reminders', input);
         patch((d) => ({ ...d, reminders: [...d.reminders, created] }));
       }),
-    [run, patch, data.cars],
+    [run, patch],
   );
 
   const toggleReminder = useCallback(
@@ -253,9 +241,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       run(async () => {
         const current = data.reminders.find((r) => r.id === id);
         if (!current) return;
-        const done = !current.done;
-        const updated = await api<Reminder>('PATCH', `/reminders/${id}`, done ? { done, notificationIds: [] } : { done });
-        if (done) void cancelNotifications(current.notificationIds);
+        const updated = await api<Reminder>('PATCH', `/reminders/${id}`, { done: !current.done });
         patch((d) => ({ ...d, reminders: d.reminders.map((r) => (r.id === id ? updated : r)) }));
       }),
     [run, patch, data.reminders],
@@ -264,12 +250,10 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const deleteReminder = useCallback(
     (id: string) =>
       run(async () => {
-        const current = data.reminders.find((r) => r.id === id);
         await api('DELETE', `/reminders/${id}`);
-        void cancelNotifications(current?.notificationIds);
         patch((d) => ({ ...d, reminders: d.reminders.filter((r) => r.id !== id) }));
       }),
-    [run, patch, data.reminders],
+    [run, patch],
   );
 
   const updateMe = useCallback(
@@ -297,20 +281,18 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     () =>
       run(async () => {
         await api('DELETE', '/data');
-        data.reminders.forEach((r) => void cancelNotifications(r.notificationIds));
         patchData((d) => ({ ...d, cars: [], reminders: [] }));
       }),
-    [run, patchData, data.reminders],
+    [run, patchData],
   );
 
   const deleteAccount = useCallback(
     () =>
       run(async () => {
         await api('DELETE', '/me');
-        data.reminders.forEach((r) => void cancelNotifications(r.notificationIds));
         await signOut();
       }),
-    [run, signOut, data.reminders],
+    [run, signOut],
   );
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);

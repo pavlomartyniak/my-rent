@@ -7,7 +7,7 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { Colors, Spacing, Type } from '@/constants/theme';
-import '@/lib/notifications';
+import { syncNotifications } from '@/lib/notifications';
 import { AuthProvider, useAuth } from '@/store/auth';
 import { KeyboardDoneBar } from '@/components/keyboard-done';
 import { TransactionSheetProvider } from '@/components/transaction-sheet';
@@ -37,6 +37,11 @@ function Routes() {
   useEffect(() => {
     if (failed) void SplashScreen.hideAsync();
   }, [failed]);
+
+  // Після виходу (чи видалення акаунта) на телефоні не має лишитись жодного запланованого сповіщення
+  useEffect(() => {
+    if (status === 'out') syncNotifications([]);
+  }, [status]);
 
   if (status === 'loading') return null;
 

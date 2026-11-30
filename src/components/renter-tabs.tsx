@@ -3,6 +3,7 @@ import { useColorScheme } from 'react-native';
 
 import { Colors, Type } from '@/constants/theme';
 import { useAttention } from '@/hooks/use-attention';
+import { useNotificationSync } from '@/hooks/use-notification-sync';
 import { useChat } from '@/store/chat';
 
 /** Вкладки орендаря: оренди (активні, запити, заявки, архів), пошук авто, доходи, профіль */
@@ -10,7 +11,8 @@ export default function RenterTabs() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   // Одне число на «Орендах»: усе, що чекає на дію (договори, платежі, пропозиції)
-  const { urgent: home } = useAttention('renter');
+  const { urgent: home, planned } = useAttention('renter');
+  useNotificationSync(planned);
   const { unread } = useChat();
 
   return (

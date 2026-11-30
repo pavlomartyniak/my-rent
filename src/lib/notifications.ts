@@ -33,53 +33,71 @@ function at(iso: string, daysBefore: number, hour: number) {
   return d;
 }
 
-/** Плануємо два сповіщення: за день і в сам день. Минулі дати пропускаємо. */
-export async function scheduleReminder(reminder: Reminder, car?: Car): Promise<string[]> {
-  if (!supported || !(await ensureNotificationPermission())) return [];
+/** Сповіщення, яке має чекати на телефоні */
+export type PlannedNotification = { id: string; title: string; body: string; date: Date };
 
-  const carName = car ? `${car.brand} ${car.model}` : 'Авто';
-  const slots = [
-    { date: at(reminder.date, 1, 10), body: `Завтра: ${reminderTitle(reminder)}` },
-    { date: at(reminder.date, 0, 9), body: `Сьогодні: ${reminderTitle(reminder)}` },
-  ].filter((s) => s.date.getTime() > Date.now());
-
-  const ids: string[] = [];
-  for (const slot of slots) {
-    ids.push(
-      await Notifications.scheduleNotificationAsync({
-        content: { title: carName, body: slot.body },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: slot.date },
-      }),
-    );
-  }
-  return ids;
+/** Нагадування власника: за день (10:00) і в сам день (9:00). Виконані не плануються */
+export function reminderPlan(reminders: Reminder[], cars: Car[]): PlannedNotification[] {
+  return reminders
+    .filter((r) => !r.done)
+    .flatMap((r) => {
+      const car = cars.find((c) => c.id === r.carId);
+      const title = car ? `${car.brand} ${car.model}` : 'Авто';
+      return [
+        { id: `reminder-${r.id}-eve`, title, body: `Завтра: ${reminderTitle(r)}`, date: at(r.date, 1, 10) },
+        { id: `reminder-${r.id}-day`, title, body: `Сьогодні: ${reminderTitle(r)}`, date: at(r.date, 0, 9) },
+      ];
+    });
 }
 
-export async function cancelNotifications(ids?: string[]) {
-  if (!supported || !ids?.length) return;
-  await Promise.all(ids.map((id) => Notifications.cancelScheduledNotificationAsync(id)));
+/** Нагадування орендарю про регулярний звіт про авто: за день (10:00) і в день строку (9:00) */
+export function checkinPlan(items: { dealId: string; title: string; due: string | null }[]): PlannedNotification[] {
+  return items.flatMap(({ dealId, title, due }) =>
+    due
+      ? [
+          { id: `checkin-${dealId}-eve`, title, body: 'Завтра час надіслати звіт про авто', date: at(due, 1, 10) },
+          { id: `checkin-${dealId}-day`, title, body: 'Сьогодні час надіслати звіт про авто', date: at(due, 0, 9) },
+        ]
+      : [],
+  );
+}
+
+/** iOS тримає не більше 64 запланованих сповіщень: лишаємо найближчі */
+const MAX_PENDING = 60;
+
+let applied: string | null = null;
+let queue: Promise<void> = Promise.resolve();
+
+async function apply(plan: PlannedNotification[]) {
+  const upcoming = plan
+    .filter((n) => n.date.getTime() > Date.now())
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
+    .slice(0, MAX_PENDING);
+  const signature = JSON.stringify(upcoming);
+  if (signature === applied) return;
+  applied = null;
+  // Усі заплановані сповіщення ставить лише ця функція, тож прибираємо всі: так зникають і ті, про які вже нічого не відомо
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  // Без дозволу не перепитуємо на кожному оновленні екрана: наступна спроба буде зі зміною списку чи перезапуском
+  if (upcoming.length && !(await ensureNotificationPermission())) {
+    applied = signature;
+    return;
+  }
+  for (const n of upcoming) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: n.id,
+      content: { title: n.title, body: n.body },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: n.date },
+    });
+  }
+  applied = signature;
 }
 
 /**
- * Нагадування орендарю про регулярний звіт про авто: за день (10:00) і в день строку (9:00). Ідентифікатор залежить від оренди,
- * тому повторне планування замінює старе, а не множить сповіщення. Минулі дати пропускаються.
+ * Приводить заплановані на телефоні сповіщення у відповідність до актуальних даних: зайві (оренду розірвано, нагадування видалено,
+ * вихід з акаунту) зникають, нові додаються. Порожній список скасовує все. Виклики виконуються по черзі; невдалий повториться з наступним.
  */
-export async function syncCheckinReminders(items: { dealId: string; title: string; due: string | null }[]) {
-  if (!supported || !items.length || !(await ensureNotificationPermission())) return;
-  for (const it of items) {
-    if (!it.due) continue;
-    const slots = [
-      { id: `checkin-${it.dealId}-eve`, date: at(it.due, 1, 10), body: 'Завтра час надіслати звіт про авто' },
-      { id: `checkin-${it.dealId}-day`, date: at(it.due, 0, 9), body: 'Сьогодні час надіслати звіт про авто' },
-    ];
-    for (const s of slots) {
-      await Notifications.cancelScheduledNotificationAsync(s.id).catch(() => undefined);
-      if (s.date.getTime() <= Date.now()) continue;
-      await Notifications.scheduleNotificationAsync({
-        identifier: s.id,
-        content: { title: it.title, body: s.body },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: s.date },
-      }).catch(() => undefined);
-    }
-  }
+export function syncNotifications(plan: PlannedNotification[]) {
+  if (!supported) return;
+  queue = queue.then(() => apply(plan)).catch(() => undefined);
 }

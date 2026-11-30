@@ -1,7 +1,5 @@
-import { useEffect } from 'react';
-
 import { useReport } from '@/hooks/use-report';
-import { syncCheckinReminders } from '@/lib/notifications';
+import { checkinPlan, type PlannedNotification, reminderPlan } from '@/lib/notifications';
 import { daysUntil } from '@/lib/date';
 import type { DealView, DepositQuestion, PaymentQuestion } from '@/lib/deals';
 import { formatMoney, plural } from '@/lib/format';
@@ -47,7 +45,7 @@ const POLL = { refetchOnFocus: true, pollMs: 300_000 } as const;
  * авто, яке пора звільнити, найближчі нагадування. Один список замість окремих банерів.
  */
 export function useAttention(role: 'owner' | 'renter' | null) {
-  const { reminders, cars } = useFleet();
+  const { reminders, cars, ready } = useFleet();
   const owner = role === 'owner';
   const renter = role === 'renter';
 
@@ -58,13 +56,13 @@ export function useAttention(role: 'owner' | 'renter' | null) {
   const release = useReport<DealView[]>(owner ? '/deals/awaiting-release' : null, POLL).data ?? [];
   const payments = useReport<PaymentQuestion[]>(role ? '/deals/awaiting-payment' : null, POLL).data ?? [];
   const deposits = useReport<DepositQuestion[]>(role ? '/deals/awaiting-deposit' : null, POLL).data ?? [];
-  const checkins = useReport<CheckinAttention[]>(role ? '/checkin' : null, POLL).data ?? [];
+  const checkinReport = useReport<CheckinAttention[]>(role ? '/checkin' : null, POLL).data;
+  const checkins = checkinReport ?? [];
 
-  // Нагадування орендарю про звіт ставимо локально, коли застосунок дізнається строки (ключ не змінюється, доки строки ті самі)
-  const checkinKey = renter ? checkins.map((c) => `${c.dealId}:${c.due}`).join('|') : '';
-  useEffect(() => {
-    if (checkinKey) void syncCheckinReminders(checkinKey.split('|').map((k) => ({ dealId: k.split(':')[0]!, title: 'Звіт про авто', due: k.split(':')[1] === 'null' ? null : (k.split(':')[1] ?? null) })));
-  }, [checkinKey]);
+  // Які сповіщення мають чекати на телефоні. null — дані ще не завантажені: тоді нічого не чіпаємо
+  let planned: PlannedNotification[] | null = null;
+  if (ready && owner) planned = reminderPlan(reminders, cars);
+  if (ready && renter && checkinReport) planned = checkinPlan(checkinReport.map((c) => ({ dealId: c.dealId, title: 'Звіт про авто', due: c.due })));
 
   const items: AttentionItem[] = [];
 
@@ -195,5 +193,5 @@ export function useAttention(role: 'owner' | 'renter' | null) {
 
   /** Числа для вкладок: лише те, що потребує дії */
   const sum = (tab: AttentionItem['tab']) => items.filter((i) => i.tab === tab).reduce((n, i) => n + i.count, 0);
-  return { items, home: sum('home'), requests: sum('requests'), urgent: items.filter((i) => i.tone !== 'info').length };
+  return { items, planned, home: sum('home'), requests: sum('requests'), urgent: items.filter((i) => i.tone !== 'info').length };
 }

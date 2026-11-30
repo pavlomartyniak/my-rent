@@ -3,13 +3,15 @@ import { useColorScheme } from 'react-native';
 
 import { Colors, Type } from '@/constants/theme';
 import { useAttention } from '@/hooks/use-attention';
+import { useNotificationSync } from '@/hooks/use-notification-sync';
 import { useChat } from '@/store/chat';
 
 export default function AppTabs() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   // «Авто» рахує лише те, що чекає саме там; запити на оренду — на «Орендах», щоб один запит не давав два бейджі
-  const { home, requests } = useAttention('owner');
+  const { home, requests, planned } = useAttention('owner');
+  useNotificationSync(planned);
   const { unread } = useChat();
 
   return (
